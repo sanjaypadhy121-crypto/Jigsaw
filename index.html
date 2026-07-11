@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Geometric Jigsaw Challenge</title>
+    <style>
+        :root {
+            --bg-gradient: linear-gradient(135deg, #111827 0%, #311042 100%);
+            --panel-bg: rgba(255, 255, 255, 0.07);
+            --border-color: rgba(255, 255, 255, 0.15);
+            --text-color: #f9fafb;
+            --accent-color: #a78bfa;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+            font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        }
+
+        body {
+            background: var(--bg-gradient);
+            color: var(--text-color);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            overflow: hidden;
+            padding: 12px;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            max-width: 450px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 12px;
+        }
+
+        /* Screen States Screen Frames */
+        .screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(17, 24, 39, 0.96);
+            backdrop-filter: blur(8px);
+            -webkit-backdrop-filter: blur(8px);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            border-radius: 24px;
+            padding: 24px;
+            text-align: center;
+            border: 1px solid var(--border-color);
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+
+        h1 {
+            font-size: 2.5rem;
+            font-weight: 800;
+            letter-spacing: -1px;
+            margin-bottom: 8px;
+            background: linear-gradient(45deg, #a78bfa, #f472b6);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .subtitle {
+            font-size: 1rem;
+            color: #9ca3af;
+            margin-bottom: 36px;
+            line-height: 1.5;
+        }
+
+        .btn {
+            background: linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%);
+            color: white;
+            border: none;
+            padding: 14px 36px;
+            font-size: 1.15rem;
+            font-weight: 600;
+            border-radius: 14px;
+            cursor: pointer;
+            box-shadow: 0 4px 14px rgba(139, 92, 246, 0.4);
+            transition: transform 0.1s;
+            width: 80%;
+            max-width: 260px;
+        }
+
+        .btn:active {
+            transform: scale(0.97);
+        }
+
+        /* HUD Info Layout */
+        #hud {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: var(--panel-bg);
+            padding: 12px 20px;
+            border-radius: 16px;
+            border: 1px solid var(--border-color);
+            backdrop-filter: blur(4px);
+        }
+
+        .hud-item {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #cbd5e1;
+        }
+
+        /* Main Viewport Workspace */
+        #canvas-wrapper {
+            width: 100%;
+            aspect-ratio: 1 / 1.25; /* Leave extra vertical room at the bottom for placing loose pieces */
+            background: #0b0f19;
+            border-radius: 20px;
+            overflow: hidden;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5);
+            touch-action: none;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        #footer {
+            font-size: 0.85rem;
+            color: #6b7280;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="home-screen" class="screen">
+            <h1>JIGSAW PUZZLE</h1>
+            <p class="subtitle">Drag and drop scattered procedural pattern slices to snap them onto their corresponding target grid slots.</p>
+            <button class="btn" id="start-btn">PLAY GAME</button>
+        </div>
+
+        <div id="win-screen" class="screen hidden">
+            <h1>CONGRATULATIONS!</h1>
+            <p class="subtitle" id="victory-summary">Puzzle resolved in 0 seconds!</p>
+            <button class="btn" id="restart-btn">PLAY AGAIN</button>
+        </div>
+
+        <div id="hud">
+            <span class="hud-item">Progress: <span id="progress-val">0%</span></span>
+            <span class="hud-item">Time: <span id="timer-val">0s</span></span>
+        </div>
+
+        <div id="canvas-wrapper">
+            <canvas id="puzzleCanvas"></canvas>
+        </div>
+
+        <div id="footer">
+            Drag pieces from the bottom pool up onto the target outline grid.
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('puzzleCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Matrix parameters (3x3 grid setup)
+        const ROWS = 3;
+        const COLS = 3;
+        
+        let pieces = [];
+        let selectedPiece = null;
+        let gameActive = false;
+        let startTime = null;
+        let timerInterval = null;
+
+        // Layout Scaling coordinates 
+        let puzzleWidth, puzzleHeight;
+        let pieceWidth, pieceHeight;
+        let offsetX, offsetY; // Center coordinates for target board placement
+        let dragOffsetX = 0;
+        let dragOffsetY = 0;
+
+        // UI references
+        const homeScreen = document.getElementById('home-screen');
+        const winScreen = document.getElementById('win-screen');
+        const progressVal = document.getElementById('progress-val');
+        const timerVal = document.getElementById('timer-val');
+        const victorySummary = document.getElementById('victory-summary');
+
+        document.getElementById('start-btn').addEventListener('click', startJigsawGame);
+        document.getElementById('restart-btn').addEventListener('click', startJigsawGame);
+
+        function startJigsawGame() {
+            homeScreen.classList.add('hidden');
+            winScreen.classList.add('hidden');
+
+            setupDimensions();
+            generatePuzzlePieces();
+            scramblePieces();
+
+            gameActive = true;
+            progressVal.textContent = "0%";
+            timerVal.textContent = "0s";
+            startTime = performance.now();
+
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                const elapsed = Math.floor((performance.now() - startTime) / 1000);
+                timerVal.textContent = elapsed + 's';
+            }, 1000);
+
+            draw();
+        }
+
+        function setupDimensions() {
+            // Set dynamic canvas sizing matrices relative to device pixel values
+            const dpr = window.devicePixelRatio || 1;
+            const rect = canvas.parentElement.getBoundingClientRect();
+            
+            canvas.width = rect.width * dpr;
+            canvas.height = rect.height * dpr;
+            ctx.scale(dpr, dpr);
+
+            // Compute standard structural target areas mapping grids
+            const logicalWidth = rect.width;
+            const logicalHeight = rect.height;
+
+            // Target puzzle boundaries allocation coordinates
+            puzzleWidth = logicalWidth * 0.85;
+            puzzleHeight = puzzleWidth; // Preserve 1:1 ratio square artwork layout grids
+            pieceWidth = puzzleWidth / COLS;
+            pieceHeight = puzzleHeight / ROWS;
+
+            offsetX = (logicalWidth - puzzleWidth) / 2;
+            offsetY = logicalHeight * 0.08; // Leave optimal pool separation buffers at layout base boundary lines
+        }
+
+        function generatePuzzlePieces() {
+            pieces = [];
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    pieces.push({
+                        id: r * COLS + c,
+                        correctX: offsetX + c * pieceWidth,
+                        correctY: offsetY + r * pieceHeight,
+                        x: 0, // Assigned during scrambling
+                        y: 0,
+                        row: r,
+                        col: c,
+                        isSnapped: false
+                    });
+                }
+            }
+        }
+
+        function scramblePieces() {
+            const logicalHeight = canvas.height / (window.devicePixelRatio || 1);
+            const logicalWidth = canvas.width / (window.devicePixelRatio || 1);
+
+            // Bounds coordinates for the bottom randomized loose item pool area
+            const poolStartY = offsetY + puzzleHeight + 25;
+            const poolHeight = logicalHeight - poolStartY - pieceHeight - 10;
+
+            pieces.forEach((piece, index) => {
+                // Distribute loose blocks horizontally across pool area lines randomly
+                const sectorWidth = logicalWidth / pieces.length;
+                piece.x = (index * sectorWidth) + Math.random() * (sectorWidth - pieceWidth);
+                piece.y = poolStartY + Math.random() * poolHeight;
+                piece.isSnapped = false;
+            });
+        }
+
+        // Vector Canvas Art Pattern rendering generator
+        function drawVectorArtwork(context, px, py, pw, ph, r, c) {
+            context.save();
+            // Restrict vector drawings strictly onto designated cut coordinate grids
+            context.beginPath();
+            context.rect(px, py, pw, ph);
+            context.clip();
+
+            // Background fill base
+            context.fillStyle = '#1e1b4b';
+            context.fillRect(px - (c * pw), py - (r * ph), pw * COLS, ph * ROWS);
+
+            // Draw abstract patterns over the board surface area dynamically
+            const cx = px - (c * pw) + (pw * COLS / 2);
+            const cy = py - (r * ph) + (ph * ROWS / 2);
+
+            // Radial burst ring arrays
+            for (let i = 5; i > 0; i--) {
+                context.beginPath();
+                context.arc(cx, cy, (pw * i * 0.35), 0, Math.PI * 2);
+                context.fillStyle = i % 2 === 0 ? '#3b82f6' : '#8b5cf6';
+                context.globalAlpha = 0.15;
+                context.fill();
+            }
+
+            // Cross neon dynamic alignment lines
+            context.beginPath();
+            context.strokeStyle = '#f472b6';
+            context.lineWidth = 4;
+            context.globalAlpha = 0.3;
+            context.moveTo(cx - pw * 2, cy - ph * 2);
+            context.lineTo(cx + pw * 2, cy + ph * 2);
+            context.moveTo(cx + pw * 2, cy - ph * 2);
+            context.lineTo(cx - pw * 2, cy + ph * 2);
+            context.stroke();
+
+            // Segment label values indicator
+            context.globalAlpha = 0.8;
+            context.fillStyle = '#ffffff';
+            context.font = 'bold 18px sans-serif';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            // Render identifying slice tracking integers context values
+            context.fillText((r * COLS + c + 1), px - (c * pw) + (c * pw) + pw / 2, py - (r * ph) + (r * ph) + ph / 2);
+
+            context.restore();
+        }
+
+        function draw() {
+            const logicalWidth = canvas.width / (window.devicePixelRatio || 1);
+            const logicalHeight = canvas.height / (window.devicePixelRatio || 1);
+
+            ctx.clearRect(0, 0, logicalWidth, logicalHeight);
+
+            // Draw Ghost Grid placeholders boundaries outlines frame map
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+            ctx.lineWidth = 2;
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.02)';
+            ctx.fillRect(offsetX, offsetY, puzzleWidth, puzzleHeight);
+
+            for (let r = 0; r <= ROWS; r++) {
+                ctx.beginPath();
+                ctx.moveTo(offsetX, offsetY + r * pieceHeight);
+                ctx.lineTo(offsetX + puzzleWidth, offsetY + r * pieceHeight);
+                ctx.stroke();
+            }
+            for (let c = 0; c <= COLS; c++) {
+                ctx.beginPath();
+                ctx.moveTo(offsetX + c * pieceWidth, offsetY);
+                ctx.lineTo(offsetX + c * pieceWidth, offsetY + puzzleHeight);
+                ctx.stroke();
+            }
+
+            // Draw locked pieces first so loose items remain on top layer stacking indices
+            pieces.forEach(piece => {
+                if (piece.isSnapped && piece !== selectedPiece) {
+                    drawPiece(piece);
+                }
+            });
+
+            pieces.forEach(piece => {
+                if (!piece.isSnapped && piece !== selectedPiece) {
+                    drawPiece(piece);
+                }
+            });
+
+            // Active dragging piece rendered directly on top layer loop
+            if (selectedPiece) {
+                ctx.save();
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.4)';
+                ctx.shadowBlur = 12;
+                drawPiece(selectedPiece);
+                ctx.restore();
+            }
+        }
+
+        function drawPiece(piece) {
+            drawVectorArtwork(ctx, piece.x, piece.y, pieceWidth, pieceHeight, piece.row, piece.col);
+            
+            // Render thin highlighting boundary wrappers borders around independent fragments
+            ctx.strokeStyle = piece.isSnapped ? 'rgba(16, 185, 129, 0.4)' : 'rgba(255, 255, 255, 0.2)';
+            ctx.lineWidth = piece.isSnapped ? 2 : 1;
+            ctx.strokeRect(piece.x, piece.y, pieceWidth, pieceHeight);
+        }
+
+        // Coordinates resolution finder utilities
+        function getPieceUnderMouse(mx, my) {
+            // Traverse reverse order array looping indices to grab topmost element priority targets
+            for (let i = pieces.length - 1; i >= 0; i--) {
+                const p = pieces[i];
+                if (!p.isSnapped && mx >= p.x && mx <= p.x + pieceWidth && my >= p.y && my <= p.y + pieceHeight) {
+                    return p;
+                }
+            }
+            return null;
+        }
+
+        // Pointer event interceptors
+        function handlePointerStart(clientX, clientY) {
+            if (!gameActive) return;
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = clientX - rect.left;
+            const mouseY = clientY - rect.top;
+
+            const clickedPiece = getPieceUnderMouse(mouseX, mouseY);
+            if (clickedPiece) {
+                selectedPiece = clickedPiece;
+                dragOffsetX = mouseX - selectedPiece.x;
+                dragOffsetY = mouseY - selectedPiece.y;
+            }
+        }
+
+        function handlePointerMove(clientX, clientY) {
+            if (!gameActive || !selectedPiece) return;
+            const rect = canvas.getBoundingClientRect();
+            const mouseX = clientX - rect.left;
+            const mouseY = clientY - rect.top;
+
+            selectedPiece.x = mouseX - dragOffsetX;
+            selectedPiece.y = mouseY - dragOffsetY;
+            draw();
+        }
+
+        function handlePointerEnd() {
+            if (!gameActive || !selectedPiece) return;
+
+            // Check coordinate snapping tolerance
+            const snapTolerance = 28; 
+            const distance = Math.hypot(selectedPiece.x - selectedPiece.correctX, selectedPiece.y - selectedPiece.correctY);
+
+            if (distance < snapTolerance) {
+                selectedPiece.x = selectedPiece.correctX;
+                selectedPiece.y = selectedPiece.correctY;
+                selectedPiece.isSnapped = true;
+                checkVictoryProgress();
+            }
+
+            selectedPiece = null;
+            draw();
+        }
+
+        function checkVictoryProgress() {
+            const snappedCount = pieces.filter(p => p.isSnapped).length;
+            const percent = Math.floor((snappedCount / pieces.length) * 100);
+            progressVal.textContent = percent + "%";
+
+            if (snappedCount === pieces.length) {
+                gameActive = false;
+                clearInterval(timerInterval);
+                const finalTime = Math.floor((performance.now() - startTime) / 1000);
+                victorySummary.textContent = `Completed inside ${finalTime} seconds!`;
+                winScreen.classList.remove('hidden');
+            }
+        }
+
+        // Pointer event framework bindings
+        canvas.addEventListener('mousedown', (e) => handlePointerStart(e.clientX, e.clientY));
+        window.addEventListener('mousemove', (e) => handlePointerMove(e.clientX, e.clientY));
+        window.addEventListener('mouseup', handlePointerEnd);
+
+        canvas.addEventListener('touchstart', (e) => {
+            if(e.touches.length > 0) handlePointerStart(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        
+        window.addEventListener('touchmove', (e) => {
+            if(e.touches.length > 0) handlePointerMove(e.touches[0].clientX, e.touches[0].clientY);
+        }, { passive: true });
+        
+        window.addEventListener('touchend', handlePointerEnd);
+
+        // Track global sizing alterations hooks
+        window.addEventListener('resize', () => {
+            if (gameActive) {
+                setupDimensions();
+                // Match items coordinates parameters safely relative to new scaling viewport lines
+                pieces.forEach(p => {
+                    p.correctX = offsetX + p.col * pieceWidth;
+                    p.correctY = offsetY + p.row * pieceHeight;
+                    if (p.isSnapped) {
+                        p.x = p.correctX;
+                        p.y = p.correctY;
+                    }
+                });
+                draw();
+            }
+        });
+
+        // Initialize sizing configs on initial module entry run
+        setupDimensions();
+    </script>
+</body>
+</html>
